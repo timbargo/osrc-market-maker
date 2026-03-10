@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GE Market Maker</title>
+    <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0d1117; color: #c9d1d9; }
+        .container { max-width: 1600px; margin: 0 auto; padding: 1rem; }
+        h1 { color: #58a6ff; margin-bottom: 0.5rem; }
+        .subtitle { color: #8b949e; margin-bottom: 1.5rem; }
+        .controls { display: flex; gap: 1rem; margin-bottom: 1rem; align-items: center; flex-wrap: wrap; }
+        .controls label { color: #8b949e; font-size: 0.85rem; }
+        .controls select, .controls input {
+            background: #161b22; border: 1px solid #30363d; color: #c9d1d9;
+            padding: 0.4rem 0.6rem; border-radius: 4px;
+        }
+        .controls button {
+            background: #238636; color: white; border: none; padding: 0.4rem 1rem;
+            border-radius: 4px; cursor: pointer;
+        }
+        .controls button:hover { background: #2ea043; }
+        #auto-refresh { accent-color: #58a6ff; }
+        table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
+        th { background: #161b22; color: #58a6ff; text-align: left; padding: 0.6rem 0.8rem;
+             border-bottom: 2px solid #30363d; font-size: 0.85rem; text-transform: uppercase; }
+        td { padding: 0.5rem 0.8rem; border-bottom: 1px solid #21262d; font-size: 0.9rem; }
+        tr:hover { background: #161b22; }
+        tr.stale { opacity: 0.45; }
+        tr.stale:hover { opacity: 0.7; }
+        .positive { color: #3fb950; }
+        .negative { color: #f85149; }
+        .muted { color: #8b949e; }
+        .num { text-align: right; font-variant-numeric: tabular-nums; }
+        .item-link { color: #58a6ff; cursor: pointer; text-decoration: none; }
+        .item-link:hover { text-decoration: underline; }
+        #alerts { margin-top: 1rem; }
+        .alert { padding: 0.5rem 0.8rem; border-radius: 4px; margin-bottom: 0.3rem; font-size: 0.85rem; }
+        .alert-critical { background: #f8514922; border-left: 3px solid #f85149; }
+        .alert-warning { background: #d2992222; border-left: 3px solid #d29922; }
+        .alert-info { background: #58a6ff22; border-left: 3px solid #58a6ff; }
+        .detail-panel { background: #161b22; border: 1px solid #30363d; border-radius: 8px;
+                        padding: 1.5rem; margin-top: 1rem; display: none; }
+        .detail-panel.active { display: block; }
+        .chart-container { max-width: 800px; height: 300px; margin-top: 1rem; }
+        .status { color: #8b949e; font-size: 0.8rem; margin-top: 0.5rem; }
+        .filter-row th { padding: 0.3rem 0.2rem; }
+        .filter-pair { display: flex; gap: 2px; }
+        .filter-pair input, .filter-row input.filter-text {
+            width: 100%; background: #0d1117; border: 1px solid #30363d; color: #c9d1d9;
+            padding: 0.25rem 0.3rem; border-radius: 3px; font-size: 0.75rem;
+            font-variant-numeric: tabular-nums;
+        }
+        .filter-pair input { width: 50%; }
+        .filter-pair input::placeholder, .filter-row input.filter-text::placeholder { color: #484f58; }
+        .filter-pair input:focus, .filter-row input.filter-text:focus { outline: none; border-color: #58a6ff; }
+        th.sortable { cursor: pointer; user-select: none; }
+        th.sortable:hover { color: #79c0ff; }
+        .sort-arrow { font-size: 0.7rem; margin-left: 0.3rem; }
+        table { table-layout: auto; }
+        .sparkline-cell { width: 240px; min-width: 240px; max-width: 240px; padding: 0.2rem 0.4rem; }
+        .sparkline-cell canvas { display: block; }
+        .col-toggle-btn { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 0.4rem 0.8rem; border-radius: 4px; cursor: pointer; }
+        .col-toggle-btn:hover { background: #30363d; }
+        .col-toggle-panel { display: none; background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 0.6rem 1rem; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.4rem 1.2rem; }
+        .col-toggle-panel.open { display: flex; }
+        .col-toggle-panel label { color: #c9d1d9; font-size: 0.85rem; cursor: pointer; display: flex; align-items: center; gap: 0.3rem; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>GE Market Maker</h1>
+    <p class="subtitle">Real-time OSRS Grand Exchange flip finder</p>
+
+    <div class="controls">
+        <label>Results:
+            <input type="number" id="limit-input" value="5000" min="5" max="10000" style="width:60px">
+        </label>
+        <button onclick="refreshFlips()">Refresh</button>
+        <button onclick="clearAll()">Clear All</button>
+        <button class="col-toggle-btn" onclick="document.getElementById('col-toggle-panel').classList.toggle('open')">Columns ▾</button>
+        <label>
+            <input type="checkbox" id="auto-refresh" checked> Auto-refresh (60s)
+        </label>
+    </div>
+
+    <div id="col-toggle-panel" class="col-toggle-panel"></div>
+    <div id="flips-table">
+        <div hx-get="/partials/flips" hx-trigger="load" hx-swap="innerHTML">Loading...</div>
+    </div>
+
+    <div id="alerts"></div>
+
+    <div id="detail-panel" class="detail-panel">
+        <h2 id="detail-name" style="color:#58a6ff"></h2>
+        <div id="detail-info"></div>
+        <div class="chart-container">
+            <canvas id="price-chart"></canvas>
+        </div>
+        <div class="chart-container">
+            <canvas id="volume-chart"></canvas>
+        </div>
+    </div>
+
+    <p class="status" id="status">Ready</p>
+</div>
+
+<script>
+let refreshTimer = null;
+let priceChart = null;
+let volumeChart = null;
+let currentFlips = [];
+let sortCol = null;
+let sortAsc = false;
+let sparklineVolumes = {};
+let avg1hData = {};
+let hiddenCols = new Set(JSON.parse(localStorage.getItem('hiddenCols') || '[]'));
+
+function applyColVisibility() {
+    for (const col of columns) {
+        const hidden = hiddenCols.has(col.key);
+        for (const el of document.querySelectorAll(`.col-${col.key}`)) {
+            el.style.display = hidden ? 'none' : '';
+        }
+        const cb = document.getElementById(`toggle-col-${col.key}`);
+        if (cb) cb.checked = !hidden;
+    }
+}
+
+function toggleCol(key) {
+    if (hiddenCols.has(key)) hiddenCols.delete(key);
+    else hiddenCols.add(key);
+    localStorage.setItem('hiddenCols', JSON.stringify([...hiddenCols]));
+    applyColVisibility();
+}
+
+function initColToggle() {
+    const panel = document.getElementById('col-toggle-panel');
+    panel.innerHTML = columns.map(col =>
+        `<label><input type="checkbox" id="toggle-col-${col.key}" onchange="toggleCol('${col.key}')"${hiddenCols.has(col.key) ? '' : ' checked'}> ${col.label}</label>`
+    ).join('');
+}
+
+const columns = [
+    { key: 'name',             label: 'Item',        type: 'string' },
+    { key: 'buy_price',        label: 'Buy',         type: 'num' },
+    { key: 'sell_price',       label: 'Sell',        type: 'num' },
+    { key: 'margin',           label: 'Margin',      type: 'num' },
+    { key: 'profit',           label: 'Profit',      type: 'num' },
+    { key: 'roi',              label: 'ROI',         type: 'num' },
+    { key: 'buy_limit',        label: 'Limit',       type: 'num' },
+    { key: 'profit_per_limit', label: 'Profit/Limit',type: 'num' },
+    { key: 'volume',           label: 'Vol(5m)',     type: 'num' },
+    { key: 'sparkline',        label: 'Volume (1h)', type: 'sparkline' },
+    { key: 'profit_1h',        label: 'Profit (1h)', type: 'num' },
+    { key: 'avg1h',            label: '1h Avg B/S',  type: 'num' },
+];
+
+function getFilterParams() {
+    const params = new URLSearchParams();
+    params.set('limit', document.getElementById('limit-input').value);
+
+    const el = id => document.getElementById(id);
+    const val = id => { const e = el(id); return e ? e.value.trim() : ''; };
+
+    if (val('filter-name')) params.set('name', val('filter-name'));
+
+    const numericPairs = [
+        ['buy', 'min_buy', 'max_buy'],
+        ['sell', 'min_sell', 'max_sell'],
+        ['margin', 'min_margin', 'max_margin'],
+        ['profit', 'min_profit', 'max_profit'],
+        ['limit', 'min_limit', 'max_limit'],
+        ['ppl', 'min_profit_per_limit', 'max_profit_per_limit'],
+        ['volume', 'min_volume', 'max_volume'],
+    ];
+
+    for (const [key, minParam, maxParam] of numericPairs) {
+        const minVal = val(`filter-${key}-min`);
+        const maxVal = val(`filter-${key}-max`);
+        if (minVal) params.set(minParam, parseInt(minVal.replace(/,/g, ''), 10) || 0);
+        if (maxVal) params.set(maxParam, parseInt(maxVal.replace(/,/g, ''), 10) || 0);
+    }
+
+    const roiMin = val('filter-roi-min');
+    const roiMax = val('filter-roi-max');
+    if (roiMin) params.set('min_roi', parseFloat(roiMin) / 100);
+    if (roiMax) params.set('max_roi', parseFloat(roiMax) / 100);
+
+    return params;
+}
+
+function refreshFlips() {
+    const params = getFilterParams();
+    document.getElementById('status').textContent = 'Refreshing...';
+
+    avg1hData = {};
+    fetch(`/api/flips?${params}`)
+        .then(r => r.json())
+        .then(flips => {
+            currentFlips = flips;
+            if (sortCol !== null) applySortAndRender();
+            else renderTable(flips);
+            document.getElementById('status').textContent =
+                `Updated ${new Date().toLocaleTimeString()} — ${flips.length} opportunities`;
+        })
+        .catch(e => {
+            document.getElementById('status').textContent = 'Error: ' + e.message;
+        });
+
+    fetch('/api/alerts')
+        .then(r => r.json())
+        .then(alerts => renderAlerts(alerts));
+}
+
+function saveFilterValues() {
+    const fv = {};
+    const allFilterIds = [
+        'filter-name',
+        'filter-buy-min', 'filter-buy-max',
+        'filter-sell-min', 'filter-sell-max',
+        'filter-margin-min', 'filter-margin-max',
+        'filter-profit-min', 'filter-profit-max',
+        'filter-roi-min', 'filter-roi-max',
+        'filter-limit-min', 'filter-limit-max',
+        'filter-ppl-min', 'filter-ppl-max',
+        'filter-volume-min', 'filter-volume-max',
+        'filter-vol6h-min', 'filter-vol6h-max',
+    ];
+    for (const id of allFilterIds) {
+        const el = document.getElementById(id);
+        if (el) fv[id] = el.value;
+    }
+    return fv;
+}
+
+function toggleSort(colKey) {
+    if (sortCol === colKey) {
+        sortAsc = !sortAsc;
+    } else {
+        sortCol = colKey;
+        sortAsc = false;
+    }
+    applySortAndRender();
+}
+
+function applySortAndRender() {
+    const col = columns.find(c => c.key === sortCol);
+    if (!col) { renderTable(currentFlips); return; }
+
+    const sorted = [...currentFlips].sort((a, b) => {
+        let va = a[col.key], vb = b[col.key];
+        if (va == null) va = col.type === 'string' ? '' : -Infinity;
+        if (vb == null) vb = col.type === 'string' ? '' : -Infinity;
+        let cmp;
+        if (col.type === 'string') {
+            cmp = String(va).localeCompare(String(vb));
+        } else {
+            cmp = va - vb;
+        }
+        return sortAsc ? cmp : -cmp;
+    });
+    renderTable(sorted);
+}
+
+function renderTable(flips) {
+    const fv = saveFilterValues();
+
+    const filterKeys = ['buy', 'sell', 'margin', 'profit', 'limit', 'ppl', 'volume'];
+
+    const pair = (key) =>
+        `<div class="filter-pair">` +
+        `<input type="text" id="filter-${key}-min" placeholder="Min" value="${esc(fv[`filter-${key}-min`])}">` +
+        `<input type="text" id="filter-${key}-max" placeholder="Max" value="${esc(fv[`filter-${key}-max`])}">` +
+        `</div>`;
+
+    const roiPair =
+        `<div class="filter-pair">` +
+        `<input type="text" id="filter-roi-min" placeholder="Min %" value="${esc(fv['filter-roi-min'])}">` +
+        `<input type="text" id="filter-roi-max" placeholder="Max %" value="${esc(fv['filter-roi-max'])}">` +
+        `</div>`;
+
+    const arrow = (key) => {
+        if (sortCol !== key) return '';
+        return `<span class="sort-arrow">${sortAsc ? '\u25B2' : '\u25BC'}</span>`;
+    };
+
+    const th = (col) => {
+        if (col.type === 'sparkline') return `<th class="num col-${col.key}">${col.label}</th>`;
+        const cls = col.type === 'num' ? `num sortable col-${col.key}` : `sortable col-${col.key}`;
+        return `<th class="${cls}" onclick="toggleSort('${col.key}')">${col.label}${arrow(col.key)}</th>`;
+    };
+
+    let html = `<table><thead>
+        <tr>${columns.map(th).join('')}</tr>
+        <tr class="filter-row">${columns.map(col => {
+            const filterContent = {
+                'name': `<input type="text" class="filter-text" id="filter-name" placeholder="Search..." value="${esc(fv['filter-name'])}">`,
+                'buy_price': pair('buy'), 'sell_price': pair('sell'),
+                'margin': pair('margin'), 'profit': pair('profit'),
+                'roi': roiPair, 'buy_limit': pair('limit'),
+                'profit_per_limit': pair('ppl'), 'volume': pair('volume'),
+                'sparkline': pair('vol6h'), 'profit_1h': '', 'avg1h': '',
+            };
+            return `<th class="col-${col.key}">${filterContent[col.key] || ''}</th>`;
+        }).join('')}</tr>
+    </thead><tbody>`;
+
+    for (const f of flips) {
+        const stale = f.staleness > 1800;
+        const staleClass = stale ? ' class="stale"' : '';
+        const staleAge = stale ? ` title="Last trade ${Math.round(f.staleness / 60)}m ago"` : '';
+        html += `<tr${staleClass}${staleAge}>
+            <td class="col-name"><a class="item-link" onclick="showDetail(${f.item_id})">${f.name}</a></td>
+            <td class="num positive col-buy_price">${f.buy_price.toLocaleString()}</td>
+            <td class="num negative col-sell_price">${f.sell_price.toLocaleString()}</td>
+            <td class="num col-margin">${f.margin.toLocaleString()}</td>
+            <td class="num positive col-profit">${f.profit.toLocaleString()}</td>
+            <td class="num col-roi">${(f.roi * 100).toFixed(1)}%</td>
+            <td class="num muted col-buy_limit">${f.buy_limit ? f.buy_limit.toLocaleString() : '-'}</td>
+            <td class="num positive col-profit_per_limit">${f.profit_per_limit ? f.profit_per_limit.toLocaleString() : '-'}</td>
+            <td class="num muted col-volume">${f.volume != null ? f.volume.toLocaleString() : '-'}</td>
+            <td class="sparkline-cell col-sparkline" data-item-id="${f.item_id}">...</td>
+            <td class="profit1h-cell num positive col-profit_1h" data-item-id="${f.item_id}">...</td>
+            <td class="avg12h-cell num muted col-avg1h" data-item-id="${f.item_id}">...</td>
+        </tr>`;
+    }
+    html += '</tbody></table>';
+    document.getElementById('flips-table').innerHTML = html;
+
+    // Bind Enter key on filter inputs to refresh
+    for (const input of document.querySelectorAll('.filter-row input')) {
+        input.addEventListener('keydown', e => { if (e.key === 'Enter') refreshFlips(); });
+    }
+
+    applyColVisibility();
+    loadSparklines();
+    loadAvg12h();
+}
+
+function applyAvg1hCells(cells) {
+    for (const cell of cells) {
+        const itemId = cell.getAttribute('data-item-id');
+        const d = avg1hData[itemId];
+        if (!d) { cell.textContent = '-'; continue; }
+        const lo = d.avg_low != null ? d.avg_low.toLocaleString() : '-';
+        const hi = d.avg_high != null ? d.avg_high.toLocaleString() : '-';
+        cell.textContent = `${lo} / ${hi}`;
+        cell.title = `1h avg: buy ${lo}, sell ${hi}`;
+    }
+    for (const f of currentFlips) {
+        const d = avg1hData[String(f.item_id)];
+        f.avg1h = (d && d.avg_high != null && d.avg_low != null) ? d.avg_high - d.avg_low : null;
+    }
+}
+
+function loadAvg12h() {
+    const cells = document.querySelectorAll('.avg12h-cell[data-item-id]');
+    if (!cells.length) return;
+    const ids = [...cells].map(c => c.getAttribute('data-item-id'));
+    const needFetch = ids.some(id => !(id in avg1hData));
+    if (!needFetch) { applyAvg1hCells(cells); return; }
+    fetch(`/api/avg1h?ids=${ids.join(',')}`)
+        .then(r => r.json())
+        .then(data => {
+            Object.assign(avg1hData, data);
+            applyAvg1hCells(cells);
+            if (sortCol === 'avg1h') applySortAndRender();
+        })
+        .catch(() => { for (const c of cells) c.textContent = '-'; });
+}
+
+function esc(val) { return val || ''; }
+
+let sparklineCharts = [];
+
+function renderSparkline(cell, volumes) {
+    cell.textContent = '';
+    const canvas = document.createElement('canvas');
+    canvas.width = 224;
+    canvas.height = 36;
+    cell.appendChild(canvas);
+    const chart = new Chart(canvas, {
+        type: 'bar',
+        data: {
+            labels: volumes.map((_, i) => `${(volumes.length - 1 - i) * 5}m ago`),
+            datasets: [{
+                data: volumes,
+                backgroundColor: '#58a6ff88',
+                borderColor: '#58a6ff',
+                borderWidth: 0,
+                barPercentage: 1.0,
+                categoryPercentage: 1.0,
+            }]
+        },
+        options: {
+            responsive: false,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: { mode: 'index', intersect: false, axis: 'x' },
+            scales: { x: { display: false }, y: { display: false, beginAtZero: true } },
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    bodyFont: { size: 10 },
+                    titleFont: { size: 10 },
+                    padding: 4,
+                    callbacks: {
+                        label: ctx => ctx.parsed.y.toLocaleString(),
+                    },
+                },
+            },
+        }
+    });
+    sparklineCharts.push(chart);
+}
+
+function loadSparklines() {
+    for (const c of sparklineCharts) c.destroy();
+    sparklineCharts = [];
+    sparklineVolumes = {};
+    const cells = document.querySelectorAll('.sparkline-cell[data-item-id]');
+    let pending = cells.length;
+    for (const cell of cells) {
+        const itemId = cell.getAttribute('data-item-id');
+        fetch(`/api/sparkline/${itemId}`)
+            .then(r => r.json())
+            .then(data => {
+                renderSparkline(cell, data.volumes);
+                cell.title = `1h total: ${data.total.toLocaleString()}`;
+                sparklineVolumes[itemId] = data.total;
+                const label = document.createElement('div');
+                label.style.cssText = 'font-size:0.7rem;color:#8b949e;text-align:center;line-height:1.2';
+                label.textContent = data.total.toLocaleString();
+                cell.appendChild(label);
+                const flip = currentFlips.find(f => String(f.item_id) === itemId);
+                if (flip) {
+                    flip.profit_1h = flip.profit * data.total;
+                    const p1hCell = document.querySelector(`.profit1h-cell[data-item-id="${itemId}"]`);
+                    if (p1hCell) p1hCell.textContent = flip.profit_1h.toLocaleString();
+                }
+            })
+            .catch(() => { cell.textContent = '-'; })
+            .finally(() => { if (--pending === 0) applyVol6hFilter(); });
+    }
+    if (cells.length === 0) applyVol6hFilter();
+}
+
+function applyVol6hFilter() {
+    const minEl = document.getElementById('filter-vol6h-min');
+    const maxEl = document.getElementById('filter-vol6h-max');
+    const minVal = minEl ? parseInt(minEl.value.replace(/,/g, ''), 10) : NaN;
+    const maxVal = maxEl ? parseInt(maxEl.value.replace(/,/g, ''), 10) : NaN;
+    if (isNaN(minVal) && isNaN(maxVal)) return;
+
+    const rows = document.querySelectorAll('#flips-table tbody tr');
+    for (const row of rows) {
+        const cell = row.querySelector('.sparkline-cell[data-item-id]');
+        if (!cell) continue;
+        const itemId = cell.getAttribute('data-item-id');
+        const vol = sparklineVolumes[itemId];
+        let hide = false;
+        if (vol == null) hide = true;
+        else {
+            if (!isNaN(minVal) && vol < minVal) hide = true;
+            if (!isNaN(maxVal) && vol > maxVal) hide = true;
+        }
+        row.style.display = hide ? 'none' : '';
+    }
+}
+
+function clearAll() {
+    for (const input of document.querySelectorAll('.filter-row input')) {
+        input.value = '';
+    }
+    document.getElementById('limit-input').value = '5000';
+    sortCol = null;
+    sortAsc = false;
+    refreshFlips();
+}
+
+function renderAlerts(alerts) {
+    if (!alerts.length) { document.getElementById('alerts').innerHTML = ''; return; }
+    let html = '';
+    for (const a of alerts) {
+        html += `<div class="alert alert-${a.severity}">${a.item_name}: ${a.message}</div>`;
+    }
+    document.getElementById('alerts').innerHTML = html;
+}
+
+async function showDetail(itemId) {
+    const panel = document.getElementById('detail-panel');
+    panel.classList.add('active');
+
+    const [itemResp, histResp, trendsResp, sparkResp] = await Promise.all([
+        fetch(`/api/items/${itemId}`).then(r => r.json()),
+        fetch(`/api/history/${itemId}?timestep=1h`).then(r => r.json()),
+        fetch(`/api/trends/${itemId}`).then(r => r.json()),
+        fetch(`/api/sparkline/${itemId}`).then(r => r.json()),
+    ]);
+
+    document.getElementById('detail-name').textContent =
+        itemResp.item ? itemResp.item.name : `Item ${itemId}`;
+
+    let info = '';
+    if (itemResp.item) {
+        const i = itemResp.item;
+        info += `<p>Members: ${i.members ? 'Yes' : 'No'} | Buy limit: ${i.limit || '?'} | High alch: ${i.highalch ? i.highalch.toLocaleString() : '-'}</p>`;
+    }
+    if (trendsResp.avg_margin !== undefined) {
+        info += `<p>Consistency: ${(trendsResp.margin_consistency * 100).toFixed(0)}% | ` +
+            `Avg margin: ${Math.round(trendsResp.avg_margin).toLocaleString()} | ` +
+            `Volatility: ${(trendsResp.price_volatility * 100).toFixed(1)}%</p>`;
+    }
+    document.getElementById('detail-info').innerHTML = info;
+
+    // Chart
+    const labels = histResp.map(p => new Date(p.timestamp * 1000).toLocaleTimeString());
+    const highs = histResp.map(p => p.avgHighPrice);
+    const lows = histResp.map(p => p.avgLowPrice);
+
+    if (priceChart) priceChart.destroy();
+    if (volumeChart) volumeChart.destroy();
+    priceChart = new Chart(document.getElementById('price-chart'), {
+        type: 'line',
+        data: {
+            labels,
+            datasets: [
+                { label: 'High (sell)', data: highs, borderColor: '#f85149', tension: 0.2, pointRadius: 0 },
+                { label: 'Low (buy)', data: lows, borderColor: '#3fb950', tension: 0.2, pointRadius: 0 },
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                x: { ticks: { color: '#8b949e', maxTicksLimit: 12 }, grid: { color: '#21262d' } },
+                y: { ticks: { color: '#8b949e' }, grid: { color: '#21262d' } },
+            },
+            plugins: { legend: { labels: { color: '#c9d1d9' } } }
+        }
+    });
+
+    const volLabels = sparkResp.timestamps.map(t => new Date(t * 1000).toLocaleTimeString());
+    volumeChart = new Chart(document.getElementById('volume-chart'), {
+        type: 'bar',
+        data: {
+            labels: volLabels,
+            datasets: [{
+                label: 'Volume (5m intervals)',
+                data: sparkResp.volumes,
+                backgroundColor: '#58a6ff66',
+                borderColor: '#58a6ff',
+                borderWidth: 1,
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                x: { ticks: { color: '#8b949e', maxTicksLimit: 12 }, grid: { color: '#21262d' } },
+                y: { ticks: { color: '#8b949e' }, grid: { color: '#21262d' } },
+            },
+            plugins: {
+                legend: { display: true, labels: { color: '#c9d1d9' } },
+            }
+        }
+    });
+}
+
+function startAutoRefresh() {
+    stopAutoRefresh();
+    if (document.getElementById('auto-refresh').checked) {
+        refreshTimer = setInterval(refreshFlips, 60000);
+    }
+}
+function stopAutoRefresh() {
+    if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+}
+
+document.getElementById('auto-refresh').addEventListener('change', () => {
+    if (document.getElementById('auto-refresh').checked) startAutoRefresh();
+    else stopAutoRefresh();
+});
+
+// Initial load
+initColToggle();
+setTimeout(refreshFlips, 500);
+startAutoRefresh();
+</script>
+</body>
+</html>

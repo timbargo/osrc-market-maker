@@ -1,0 +1,28 @@
+[project]
+name = "osrc-ge"
+version = "0.1.0"
+description = "OSRS Grand Exchange market-making and flip-finding tool"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.27",
+    "pydantic>=2.5",
+    "rich>=13.7",
+    "typer>=0.12",
+    "aiosqlite>=0.20",
+]
+
+[project.optional-dependencies]
+web = ["litestar>=2.6", "jinja2>=3.1", "uvicorn>=0.27"]
+
+[project.scripts]
+ge = "osrs_ge.cli.app:app"
+
+[dependency-groups]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "ruff>=0.3"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/osrs_ge"]
